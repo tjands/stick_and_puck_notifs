@@ -2,69 +2,36 @@ name: Icehouse – Stick & Puck Checker
 
 on:
   schedule:
-    #        ┌── minute  ┌── hour (UTC)
-    #        │           │    ┌── day  ┌── month  ┌── weekday
     - cron: '0  0 * * *'   #  10:00 AM AEST  (midnight UTC)
     - cron: '0  4 * * *'   #   2:00 PM AEST
     - cron: '0  8 * * *'   #   6:00 PM AEST
-    - cron: '0 14 * * *'   #  12:00 AM AEST  (next day)
+    - cron: '0 14 * * *'   #  12:00 AM AEST (midnight)
 
-  workflow_dispatch:          # ← lets you trigger manually from the Actions tab
+  workflow_dispatch:        # ← trigger manually from the Actions tab
 
 permissions:
-  contents: write             # needed to commit seen_sessions.json back
+  contents: write           # needed to commit seen_sessions.json back
 
 jobs:
   check:
     name: Check for new sessions
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5      # pure HTTP calls — should finish in under a minute
 
     steps:
-      # ── 1. Source code ────────────────────────────────────────────────────
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ── 2. Python setup ───────────────────────────────────────────────────
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Cache pip packages
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/pip
-          key: pip-${{ hashFiles('requirements.txt') }}
-
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
-
-      # ── 3. Playwright ─────────────────────────────────────────────────────
-      # Cache the browser binary so we only download it when requirements change
-      - name: Cache Playwright browser
-        uses: actions/cache@v4
-        id: playwright-cache
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ hashFiles('requirements.txt') }}
-
-      - name: Install Playwright + Chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: playwright install --with-deps chromium
-
-      - name: Install Chromium system deps (cached run)
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: playwright install-deps chromium
-
-      # ── 4. Run the checker ────────────────────────────────────────────────
-      - name: Check for new Stick & Puck sessions
+      - name: Run session checker
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python check_sessions.py
 
-      # ── 5. Persist state back to the repo ────────────────────────────────
-      # [skip ci] stops the commit from triggering another workflow run
       - name: Commit updated session state
         run: |
           git config user.name  "github-actions[bot]"
