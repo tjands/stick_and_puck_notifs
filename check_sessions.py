@@ -266,8 +266,8 @@ def _post_embed(embed: dict, ping_everyone: bool = False) -> None:
         raise
 
 
-def send_discord_summary(classes: list) -> None:
-    """Post every upcoming matching class, whatever its status."""
+def send_discord_summary(classes: list, heartbeat: bool = False) -> None:
+    """Post every upcoming matching class, whatever its status. Never pings."""
     if not DISCORD_WEBHOOK_URL:
         log("DISCORD_WEBHOOK_URL not set – skipping Discord summary")
         return
@@ -294,11 +294,19 @@ def send_discord_summary(classes: list) -> None:
         lines.append(f"…and **{len(classes) - DISCORD_MAX_LIST}** more.")
 
     description = "\n".join(lines) + f"\n\n[**Open timetable →**]({BOOKING_URL})"
+    if heartbeat:
+        title  = "✅  Daily check-in – bot is running, no new sessions"
+        footer = "O'Brien Icehouse  •  Daily status update (checks run hourly)"
+        color  = 0x57F287
+    else:
+        title  = f"📋  Stick & Puck schedule – next {WEEKS_TO_CHECK} weeks"
+        footer = "O'Brien Icehouse  •  Summary requested manually"
+        color  = 0x00A8FF
     _post_embed({
-        "title":       f"📋  Stick & Puck schedule – next {WEEKS_TO_CHECK} weeks",
+        "title":       title,
         "description": description[:4000],
-        "color":       0x00A8FF,
-        "footer":      {"text": "O'Brien Icehouse  •  Summary requested manually"},
+        "color":       color,
+        "footer":      {"text": footer},
         "timestamp":   datetime.now(timezone.utc).isoformat(),
     })
 
@@ -312,6 +320,8 @@ def main() -> int:
                         help="List every class name seen, to check the filter")
     parser.add_argument("--summary", action="store_true",
                         help="Post the full current schedule to Discord, then exit")
+    parser.add_argument("--heartbeat", action="store_true",
+                        help="Normal run, plus a no-ping status post if nothing new was found")
     args = parser.parse_args()
 
     log("=== O'Brien Icehouse – Stick & Puck Checker (v3) ===")
@@ -347,6 +357,9 @@ def main() -> int:
         send_discord_notification(new_sessions)
     else:
         log(f"No new sessions (tracking {len(current)} upcoming sessions)")
+        if args.heartbeat:
+            log("Posting daily status update to Discord")
+            send_discord_summary(matching, heartbeat=True)
 
     save_state({**seen, **current})
     return 0

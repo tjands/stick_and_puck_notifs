@@ -9,7 +9,7 @@ Runs on **GitHub Actions free tier** — no server needed.
 
 ## How it works
 
-1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late)
+1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late), plus a daily check-in post (~8:40am Melbourne) so you know it's still alive
 2. It calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` endpoint for each of the next 8 weeks (plain HTTP, no browser)
 3. It keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
 4. Any class ID not already in `seen_sessions.json` → Discord notification fires

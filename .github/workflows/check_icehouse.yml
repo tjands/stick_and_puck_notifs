@@ -5,6 +5,10 @@ on:
     # Every hour at :17 (UTC). Off the top of the hour, when GitHub's
     # scheduler is busiest and most likely to delay or drop runs.
     - cron: '17 * * * *'
+    # Once a day (21:41 UTC ≈ 8:41am AEDT / 7:41am AEST): same check, plus a
+    # no-ping "still running" post if nothing new was found. If you change
+    # this line, change the matching string in the run step below too.
+    - cron: '41 21 * * *'
 
   workflow_dispatch:        # ← trigger manually from the Actions tab
     inputs:
@@ -38,7 +42,7 @@ jobs:
       - name: Run session checker
         env:
           DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
-        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }} ${{ inputs.summary && '--summary' || '' }}
+        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }} ${{ inputs.summary && '--summary' || '' }} ${{ github.event.schedule == '41 21 * * *' && '--heartbeat' || '' }}
 
       - name: Commit updated session state
         if: ${{ !inputs.debug && !inputs.summary }}
