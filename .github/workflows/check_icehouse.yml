@@ -32,6 +32,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Probe classes API (debug only, temporary)
+        if: ${{ inputs.debug }}
+        run: python probe_classes.py
+
       - name: Run session checker
         env:
           DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
