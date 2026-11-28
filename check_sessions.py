@@ -27,6 +27,9 @@ WEEKS_TO_CHECK  = 8
 STATE_FILE      = Path("seen_sessions.json")
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 
+# Display name for the bot's messages (overrides the webhook's own name).
+DISCORD_USERNAME = os.environ.get("DISCORD_USERNAME", "Tim's Icehouse Bot")
+
 # Only classes whose name contains this text (case-insensitive) are tracked.
 CLASS_FILTER = os.environ.get("CLASS_FILTER", "stick")
 
@@ -240,7 +243,7 @@ def send_discord_notification(new_sessions: dict) -> None:
 
 
 def _post_embed(embed: dict) -> None:
-    payload = json.dumps({"embeds": [embed]}).encode()
+    payload = json.dumps({"username": DISCORD_USERNAME, "embeds": [embed]}).encode()
     req = urllib.request.Request(
         DISCORD_WEBHOOK_URL,
         data=payload,
