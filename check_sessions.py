@@ -29,6 +29,10 @@ WEEKS_TO_CHECK  = 8
 STATE_FILE      = Path("seen_sessions.json")
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 
+# Only sessions whose zone name contains this text (case-insensitive) are
+# tracked. Empty = track every zone.
+ZONE_FILTER = os.environ.get("ZONE_FILTER", "Stick")
+
 # Max sessions to list individually in a Discord embed before summarising.
 # Keeps the description under Discord's 4096-char limit.
 DISCORD_MAX_LIST = 25
@@ -86,6 +90,11 @@ def scrape_all_sessions(debug: bool = False) -> dict:
 
             found = parse_calendar(data)
             log(f"  {check_date}: {len(found)} session(s)")
+            if debug:
+                zones = sorted({z.get("name") for d in data.get("days") or []
+                                for h in d.get("hours") or []
+                                for z in h.get("clubZones") or []})
+                log(f"    zones on calendar: {zones}")
             sessions.update(found)
 
         except Exception as exc:
@@ -97,16 +106,11 @@ def scrape_all_sessions(debug: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
-def _first(*values):
-    """Return the first non-None value from args."""
-    return next((v for v in values if v is not None), None)
-
-
 def _extract_datetime(raw) -> str | None:
     """
-    PerfectGym FacilityCalendar wraps datetimes in structured objects:
+    PerfectGym wraps times in structured objects:
       {"name": "9:00 AM", "value": "2026-06-16T09:00:00", "format": "ShortTime"}
-    Extract the .value if it's a dict, otherwise stringify directly.
+    Extract .value from a dict, otherwise stringify directly.
     """
     if raw is None:
         return None
@@ -117,130 +121,51 @@ def _extract_datetime(raw) -> str | None:
 
 
 def parse_calendar(data) -> dict:
+    """
+    GetCalendar response shape:
+      {"paging": {...},
+       "days": [{"date": {"date": "2026-11-28", ...},
+                 "hours": [{"startTime": {"value": "2026-11-28T14:00:00", ...},
+                            "intervalInMinutes": 60,
+                            "inPast": false,
+                            "clubZones": [{"name": "Public Skating",
+                                           "isAvailable": true,
+                                           "occupancy": 12}]}]}]}
+    Each (hour, zone) pair is one bookable session.
+    """
     sessions: dict = {}
-
-    if isinstance(data, list):
-        day_items = data
-    elif isinstance(data, dict):
-        day_items = _first(
-            data.get("days"),
-            data.get("calendarDays"),
-            data.get("dates"),
-            data.get("items"),
-            data.get("slots"),
-        ) or []
-        if not day_items and any(k in data for k in ("timeSlots", "slots", "hours")):
-            day_items = [data]
-    else:
+    if not isinstance(data, dict):
         return sessions
 
-    for item in day_items:
-        if not isinstance(item, dict):
-            continue
+    for day in data.get("days") or []:
+        for hour in day.get("hours") or []:
+            start = _extract_datetime(hour.get("startTime"))
+            if not start or hour.get("inPast"):
+                continue
 
-        # ── Pattern A: day container with nested time slots ─────────────────
-        day_date = _extract_datetime(_first(
-            item.get("date"),
-            item.get("day"),
-            item.get("calendarDate"),
-            item.get("startDate"),
-        ))
-        sub_slots = _first(
-            item.get("timeSlots"),
-            item.get("slots"),
-            item.get("hours"),
-            item.get("sessions"),
-            item.get("bookings"),
-        )
+            end = ""
+            minutes = hour.get("intervalInMinutes")
+            if isinstance(minutes, int):
+                try:
+                    end = (datetime.fromisoformat(start) + timedelta(minutes=minutes)).isoformat()
+                except ValueError:
+                    pass
 
-        if day_date and isinstance(sub_slots, list):
-            for slot in sub_slots:
-                if isinstance(slot, dict):
-                    result = _slot_to_session(slot, day_date[:10])
-                    if result:
-                        sid, s = result
-                        sessions[sid] = s
-            continue
-
-        # ── Pattern B: item IS a flat session ──────────────────────────────
-        result = _slot_to_session(item, "")
-        if result:
-            sid, s = result
-            sessions[sid] = s
+            for zone in hour.get("clubZones") or []:
+                name = str(zone.get("name") or "").strip()
+                if not zone.get("isAvailable"):
+                    continue
+                if ZONE_FILTER and ZONE_FILTER.lower() not in name.lower():
+                    continue
+                sessions[f"{start}|{name}"] = {
+                    "start":     start,
+                    "end":       end,
+                    "available": True,
+                    "occupancy": zone.get("occupancy"),
+                    "name":      name or "Session",
+                }
 
     return sessions
-
-
-def _slot_to_session(item: dict, day_date: str):
-    """
-    Extract a bookable session from a dict. Returns (sid, session) or None.
-
-    PerfectGym FacilityCalendar represents times as structured objects:
-      {"name": "9:00 AM", "value": "2026-06-16T09:00:00", "format": "ShortTime"}
-    _extract_datetime() handles both this form and plain strings.
-    """
-    start = _extract_datetime(_first(
-        item.get("startDate"),
-        item.get("startTime"),
-        item.get("start"),
-        item.get("time"),
-        item.get("from"),
-        item.get("dateFrom"),
-    ))
-    if not start:
-        return None
-
-    # Build a full ISO-style key
-    if "T" in start and len(start) >= 16:
-        full_start = start                   # already a full datetime
-    elif day_date:
-        full_start = f"{day_date}T{start}"  # combine date + time-only string
-    else:
-        full_start = start
-
-    # Require something datetime-shaped
-    if len(full_start) < 10:
-        return None
-
-    # Availability — PerfectGym may use isAvailable (bool) or a count field
-    avail = _first(
-        item.get("isAvailable"),
-        item.get("availableSlots"),
-        item.get("remainingSlots"),
-        item.get("freeSlots"),
-        item.get("spotsAvailable"),
-        item.get("slotsLeft"),
-        item.get("availableCount"),
-        item.get("available"),
-    )
-
-    # Session ID
-    sid = str(_first(
-        item.get("id"),
-        item.get("slotId"),
-        item.get("sessionId"),
-        item.get("facilityBookingId"),
-        full_start,
-    ))
-
-    # Session name — ignore display-only time strings like "9:00 AM"
-    raw_name = _first(item.get("name"), item.get("facilityName"))
-    if isinstance(raw_name, str) and ("AM" in raw_name or "PM" in raw_name):
-        raw_name = None   # just a time label, not a session name
-
-    end_raw = _extract_datetime(_first(
-        item.get("endDate"),
-        item.get("endTime"),
-        item.get("end"),
-        item.get("to"),
-    ))
-
-    return sid, {
-        "start":     full_start,
-        "end":       end_raw or "",
-        "available": avail,
-        "name":      raw_name or "Stick & Puck",
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -281,14 +206,9 @@ def send_discord_notification(new_sessions: dict) -> None:
         except Exception:
             label = s["start"]
 
-        avail = s.get("available")
-        if isinstance(avail, int):
-            suffix = f"  ({avail} spots)"
-        elif avail is True:
-            suffix = "  (available)"
-        else:
-            suffix = ""
-        lines.append(f"🏒 **{label}**{suffix}")
+        occ = s.get("occupancy")
+        suffix = f"  ({occ}% full)" if isinstance(occ, int) else ""
+        lines.append(f"🏒 **{label}** – {s['name']}{suffix}")
 
     if total > DISCORD_MAX_LIST:
         lines.append(f"…and **{total - DISCORD_MAX_LIST}** more. Check the booking page!")
@@ -348,7 +268,7 @@ def main() -> int:
     if new_sessions:
         log(f"🎉 {len(new_sessions)} new session(s) found!")
         for sid, s in sorted(new_sessions.items(), key=lambda x: x[1]["start"])[:10]:
-            log(f"   {s['start']}  available={s.get('available')}")
+            log(f"   {s['start']}  {s['name']}  occupancy={s.get('occupancy')}")
         if len(new_sessions) > 10:
             log(f"   … and {len(new_sessions) - 10} more")
         send_discord_notification(new_sessions)
@@ -356,7 +276,7 @@ def main() -> int:
         log(f"No new sessions (tracking {len(current)} upcoming sessions)")
 
     save_state({**seen, **current})
-    return len(new_sessions)
+    return 0
 
 
 if __name__ == "__main__":
