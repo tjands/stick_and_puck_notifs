@@ -10,7 +10,7 @@ on:
   workflow_dispatch:        # ← trigger manually from the Actions tab
     inputs:
       debug:
-        description: 'Print raw API response (no Discord, no state commit)'
+        description: 'List all class names seen (no Discord, no state commit)'
         type: boolean
         default: false
 
@@ -31,10 +31,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Probe classes API (debug only, temporary)
-        if: ${{ inputs.debug }}
-        run: python probe_classes.py
 
       - name: Run session checker
         env:
