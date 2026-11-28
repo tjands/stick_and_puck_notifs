@@ -13,6 +13,10 @@ on:
         description: 'List all class names seen (no Discord, no state commit)'
         type: boolean
         default: false
+      summary:
+        description: 'Post the current Stick & Puck schedule to Discord (no state commit)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write           # needed to commit seen_sessions.json back
@@ -35,10 +39,10 @@ jobs:
       - name: Run session checker
         env:
           DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
-        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }}
+        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }} ${{ inputs.summary && '--summary' || '' }}
 
       - name: Commit updated session state
-        if: ${{ !inputs.debug }}
+        if: ${{ !inputs.debug && !inputs.summary }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

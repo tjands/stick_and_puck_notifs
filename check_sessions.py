@@ -71,9 +71,10 @@ def fetch_week(for_date: date) -> dict:
         return json.loads(r.read())
 
 
-def scrape_all_sessions(debug: bool = False) -> tuple[dict, int]:
-    """Returns (matching sessions, number of failed requests)."""
+def scrape_all_sessions(debug: bool = False) -> tuple[dict, int, list]:
+    """Returns (matching bookable sessions, failed request count, all matching classes)."""
     sessions: dict = {}
+    matching: dict = {}
     all_names: dict = {}
     errors = 0
     today = date.today()
@@ -88,6 +89,9 @@ def scrape_all_sessions(debug: bool = False) -> tuple[dict, int]:
             for c in classes:
                 all_names[c.get("Name")] = all_names.get(c.get("Name"), 0) + 1
             found = {sid: s for sid, s in map(class_to_session, classes) if sid}
+            for c in classes:
+                if CLASS_FILTER.lower() in str(c.get("Name") or "").lower():
+                    matching[c["Id"]] = c
             log(f"  week of {check_date}: {len(classes)} class(es), {len(found)} matching & bookable")
             sessions.update(found)
         except Exception as exc:
@@ -99,7 +103,7 @@ def scrape_all_sessions(debug: bool = False) -> tuple[dict, int]:
         for name, n in sorted(all_names.items(), key=lambda x: -x[1]):
             log(f"    {name}: {n}")
 
-    return sessions, errors
+    return sessions, errors, sorted(matching.values(), key=lambda c: str(c.get("StartTime")))
 
 
 # ---------------------------------------------------------------------------
@@ -232,11 +236,15 @@ def send_discord_notification(new_sessions: dict) -> None:
         "timestamp":   datetime.now(timezone.utc).isoformat(),
     }
 
+    _post_embed(embed)
+
+
+def _post_embed(embed: dict) -> None:
     payload = json.dumps({"embeds": [embed]}).encode()
     req = urllib.request.Request(
         DISCORD_WEBHOOK_URL,
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "User-Agent": HEADERS["User-Agent"]},
         method="POST",
     )
     try:
@@ -248,6 +256,43 @@ def send_discord_notification(new_sessions: dict) -> None:
         raise
 
 
+def send_discord_summary(classes: list) -> None:
+    """Post every upcoming matching class, whatever its status."""
+    if not DISCORD_WEBHOOK_URL:
+        log("DISCORD_WEBHOOK_URL not set – skipping Discord summary")
+        return
+
+    lines = []
+    for c in classes[:DISCORD_MAX_LIST]:
+        try:
+            label = datetime.fromisoformat(str(c["StartTime"])).strftime("%a %-d %b at %-I:%M %p")
+        except Exception:
+            label = str(c.get("StartTime"))
+        bi = c.get("BookingIndicator") or {}
+        status = c.get("Status") or "Unknown"
+        if status == "Bookable" and isinstance(bi.get("Available"), int):
+            detail = f"✅ {bi['Available']}/{bi.get('Limit')} spots left"
+        elif isinstance(bi.get("Available"), int):
+            detail = f"⛔ {status} ({bi['Available']}/{bi.get('Limit')} spots)"
+        else:
+            detail = f"⛔ {status}"
+        lines.append(f"🏒 **{label}** – {detail}")
+
+    if not lines:
+        lines.append(f"No '{CLASS_FILTER}' classes on the timetable for the next {WEEKS_TO_CHECK} weeks.")
+    elif len(classes) > DISCORD_MAX_LIST:
+        lines.append(f"…and **{len(classes) - DISCORD_MAX_LIST}** more.")
+
+    description = "\n".join(lines) + f"\n\n[**Open timetable →**]({BOOKING_URL})"
+    _post_embed({
+        "title":       f"📋  Stick & Puck schedule – next {WEEKS_TO_CHECK} weeks",
+        "description": description[:4000],
+        "color":       0x00A8FF,
+        "footer":      {"text": "O'Brien Icehouse  •  Summary requested manually"},
+        "timestamp":   datetime.now(timezone.utc).isoformat(),
+    })
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
@@ -255,11 +300,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Icehouse Stick & Puck notifier")
     parser.add_argument("--debug", action="store_true",
                         help="List every class name seen, to check the filter")
+    parser.add_argument("--summary", action="store_true",
+                        help="Post the full current schedule to Discord, then exit")
     args = parser.parse_args()
 
     log("=== O'Brien Icehouse – Stick & Puck Checker (v3) ===")
 
-    current, errors = scrape_all_sessions(debug=args.debug)
+    current, errors, matching = scrape_all_sessions(debug=args.debug)
+
+    if args.summary:
+        if errors == WEEKS_TO_CHECK:
+            log("❌ Every request failed – not posting a summary.")
+            return 1
+        log(f"Posting summary of {len(matching)} matching class(es) to Discord")
+        send_discord_summary(matching)
+        return 0
 
     if errors == WEEKS_TO_CHECK:
         log("❌ Every request failed – the API may be down or have moved.")
