@@ -2,10 +2,9 @@ name: Icehouse – Stick & Puck Checker
 
 on:
   schedule:
-    - cron: '0  0 * * *'   #  10:00 AM AEST  (midnight UTC)
-    - cron: '0  4 * * *'   #   2:00 PM AEST
-    - cron: '0  8 * * *'   #   6:00 PM AEST
-    - cron: '0 14 * * *'   #  12:00 AM AEST (midnight)
+    # Every hour at :17 (UTC). Off the top of the hour, when GitHub's
+    # scheduler is busiest and most likely to delay or drop runs.
+    - cron: '17 * * * *'
 
   workflow_dispatch:        # ← trigger manually from the Actions tab
     inputs:

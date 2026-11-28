@@ -9,7 +9,7 @@ Runs on **GitHub Actions free tier** — no server needed.
 
 ## How it works
 
-1. A GitHub Actions workflow runs **4× per day** (roughly 10am, 2pm, 6pm, midnight AEST)
+1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late)
 2. It calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` endpoint for each of the next 8 weeks (plain HTTP, no browser)
 3. It keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
 4. Any class ID not already in `seen_sessions.json` → Discord notification fires
@@ -61,20 +61,13 @@ Locally: `python check_sessions.py --debug` (stdlib only, nothing to install).
 
 ### Adjusting the schedule
 
-Edit the `cron:` lines in `.github/workflows/check_icehouse.yml`.
-Times are in **UTC**. Melbourne is UTC+10 (AEST) or UTC+11 (AEDT).
-
-```
-'0  0 * * *'  →  10:00 AM AEST
-'0  4 * * *'  →   2:00 PM AEST
-'0  8 * * *'  →   6:00 PM AEST
-'0 14 * * *'  →  12:00 AM AEST (midnight)
-```
+Edit the `cron:` line in `.github/workflows/check_icehouse.yml`.
+Times are in **UTC**. The default `'17 * * * *'` runs hourly at 17 minutes past.
 
 ### GitHub Actions free tier
 
 The free tier gives **2 000 minutes/month** on private repos (unlimited on public).
-Each run takes well under a minute, so usage is tiny.
+Each run takes well under a minute (billed as 1 min), so hourly is about **720 min/month**, well within limits.
 
 ---
 
