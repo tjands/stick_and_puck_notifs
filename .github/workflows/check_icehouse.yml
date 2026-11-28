@@ -8,6 +8,11 @@ on:
     - cron: '0 14 * * *'   #  12:00 AM AEST (midnight)
 
   workflow_dispatch:        # ← trigger manually from the Actions tab
+    inputs:
+      debug:
+        description: 'Print raw API response (no Discord, no state commit)'
+        type: boolean
+        default: false
 
 permissions:
   contents: write           # needed to commit seen_sessions.json back
@@ -29,10 +34,11 @@ jobs:
 
       - name: Run session checker
         env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: python check_sessions.py
+          DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
+        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }}
 
       - name: Commit updated session state
+        if: ${{ !inputs.debug }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
