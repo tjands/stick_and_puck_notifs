@@ -239,11 +239,18 @@ def send_discord_notification(new_sessions: dict) -> None:
         "timestamp":   datetime.now(timezone.utc).isoformat(),
     }
 
-    _post_embed(embed)
+    _post_embed(embed, ping_everyone=True)
 
 
-def _post_embed(embed: dict) -> None:
-    payload = json.dumps({"username": DISCORD_USERNAME, "embeds": [embed]}).encode()
+def _post_embed(embed: dict, ping_everyone: bool = False) -> None:
+    message = {"username": DISCORD_USERNAME, "embeds": [embed]}
+    if ping_everyone:
+        # Mentions only fire from message content, not from embeds.
+        message["content"] = "@everyone New Stick & Puck session(s) just opened! 🏒"
+        message["allowed_mentions"] = {"parse": ["everyone"]}
+    else:
+        message["allowed_mentions"] = {"parse": []}
+    payload = json.dumps(message).encode()
     req = urllib.request.Request(
         DISCORD_WEBHOOK_URL,
         data=payload,
