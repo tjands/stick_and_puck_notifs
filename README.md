@@ -1,6 +1,7 @@
-# 🧊 O'Brien Icehouse – Stick & Puck Notifier
+# 🧊 Stick & Puck Notifier – O'Brien Icehouse + IceHQ
 
 Automatically checks the [O'Brien Icehouse class schedule](https://icehouse.perfectgym.com.au/ClientPortal2/#/Classes/1/List)
+and the [IceHQ Stick & Puck page](https://www.icehq.com.au/purchase-page/stick-and-puck)
 for new **Stick & Puck** sessions and sends a **Discord** notification the moment they appear.
 
 Runs on **GitHub Actions free tier** — no server needed.
@@ -10,9 +11,9 @@ Runs on **GitHub Actions free tier** — no server needed.
 ## How it works
 
 1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late), plus a daily check-in post (~8:40am Melbourne) so you know it's still alive
-2. It calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` endpoint for each of the next 8 weeks (plain HTTP, no browser)
-3. It keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
-4. Any class ID not already in `seen_sessions.json` → Discord notification fires. The first alert pings **@everyone**; further alerts within 24 hours still post, but without the ping (tracked in `ping_state.json`)
+2. **Icehouse:** calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` for each of the next 8 weeks and keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
+3. **IceHQ:** reads the Squarespace product as JSON (`?format=json`); each "Date and Time" option is a session, bookable while `qtyInStock > 0`
+4. Any class ID not already in `seen_sessions.json` → a separate Discord post for that rink (*Tim's Icehouse Bot* / *Tim's IceHQ Bot*). The first alert for a rink pings **@everyone**; further alerts for that rink within 24 hours still post, without the ping (tracked per rink in `ping_state.json`)
 5. The state file is committed back to the repo so the next run knows what's already been seen
 
 ---

@@ -1,4 +1,4 @@
-name: Icehouse – Stick & Puck Checker
+name: Stick & Puck Checker (Icehouse + IceHQ)
 
 on:
   schedule:
@@ -13,11 +13,11 @@ on:
   workflow_dispatch:        # ← trigger manually from the Actions tab
     inputs:
       debug:
-        description: 'List all class names seen (no Discord, no state commit)'
+        description: 'Log what each rink returned (no Discord, no state commit)'
         type: boolean
         default: false
       summary:
-        description: 'Post the current Stick & Puck schedule to Discord (no state commit)'
+        description: 'Post each rink''s current Stick & Puck schedule to Discord (no state commit)'
         type: boolean
         default: false
 
