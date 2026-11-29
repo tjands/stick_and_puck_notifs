@@ -1,6 +1,6 @@
 # 🧊 O'Brien Icehouse – Stick & Puck Notifier
 
-Automatically checks the [O'Brien Icehouse booking portal](https://icehouse.perfectgym.com.au/ClientPortal2/ecommerce/38ab6b431)
+Automatically checks the [O'Brien Icehouse class schedule](https://icehouse.perfectgym.com.au/ClientPortal2/#/Classes/1/List)
 for new **Stick & Puck** sessions and sends a **Discord** notification the moment they appear.
 
 Runs on **GitHub Actions free tier** — no server needed.
@@ -9,10 +9,10 @@ Runs on **GitHub Actions free tier** — no server needed.
 
 ## How it works
 
-1. A GitHub Actions workflow runs **4× per day** (roughly 10am, 2pm, 6pm, midnight AEST)
-2. It launches a headless Chromium browser, opens the booking page, and intercepts the API calls PerfectGym makes
-3. It navigates 8 weeks ahead to check for newly released sessions
-4. If any sessions aren't in `seen_sessions.json` yet → Discord notification fires
+1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late), plus a daily check-in post (~8:40am Melbourne) so you know it's still alive
+2. It calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` endpoint for each of the next 8 weeks (plain HTTP, no browser)
+3. It keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
+4. Any class ID not already in `seen_sessions.json` → Discord notification fires. The first alert pings **@everyone**; further alerts within 24 hours still post, but without the ping (tracked in `ping_state.json`)
 5. The state file is committed back to the repo so the next run knows what's already been seen
 
 ---
@@ -51,38 +51,23 @@ Check the logs — if sessions are found you'll see them listed. You should also
 
 ## Troubleshooting
 
-### "No sessions were found"
+### Nothing is being picked up
 
-The page is a JavaScript SPA; sometimes the API calls aren't intercepted on the first load.
-Run with debug mode to get a screenshot and raw API dump:
+Run the workflow manually with **debug** ticked (**Actions → Run workflow → debug**).
+It lists every class name on the schedule and skips Discord and the state commit,
+so you can check `CLASS_FILTER` still matches what Icehouse calls the session.
 
-```bash
-pip install -r requirements.txt
-playwright install chromium
-DISCORD_WEBHOOK_URL=your_url python check_sessions.py --debug
-```
-
-This saves `debug_week_0.png` (and subsequent weeks), plus `debug_api_dump.json`.
-Open the PNG to see what the browser actually rendered.
-If the page shows "Please log in", the booking page may have moved behind a login wall
-— check the current URL on the Icehouse website and update `ECOMMERCE_URL` in `check_sessions.py`.
+Locally: `python check_sessions.py --debug` (stdlib only, nothing to install).
 
 ### Adjusting the schedule
 
-Edit the `cron:` lines in `.github/workflows/check_icehouse.yml`.
-Times are in **UTC**. Melbourne is UTC+10 (AEST) or UTC+11 (AEDT).
-
-```
-'0  0 * * *'  →  10:00 AM AEST
-'0  4 * * *'  →   2:00 PM AEST
-'0  8 * * *'  →   6:00 PM AEST
-'0 14 * * *'  →  12:00 AM AEST (midnight)
-```
+Edit the `cron:` line in `.github/workflows/check_icehouse.yml`.
+Times are in **UTC**. The default `'17 * * * *'` runs hourly at 17 minutes past.
 
 ### GitHub Actions free tier
 
 The free tier gives **2 000 minutes/month** on private repos (unlimited on public).
-Each run takes roughly 4–6 minutes, so 4 runs/day × 5 min × 30 days ≈ **600 min/month** — well within limits.
+Each run takes well under a minute (billed as 1 min), so hourly is about **720 min/month**, well within limits.
 
 ---
 
@@ -92,5 +77,6 @@ Each run takes roughly 4–6 minutes, so 4 runs/day × 5 min × 30 days ≈ **60
 |---|---|
 | `check_sessions.py` | Main scraper + notifier |
 | `seen_sessions.json` | Persisted session state (auto-updated by the workflow) |
+| `ping_state.json` | When @everyone was last used, for the 24-hour cooldown (auto-created) |
 | `.github/workflows/check_icehouse.yml` | Scheduled GitHub Actions workflow |
 | `requirements.txt` | Python dependencies |

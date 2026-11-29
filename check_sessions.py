@@ -2,11 +2,11 @@
 """
 O'Brien Icehouse – Stick & Puck Session Notifier  (v3)
 -------------------------------------------------------
-Calls the PerfectGym FacilityCalendar API directly — no browser needed.
+Calls the PerfectGym ClientPortal2 Classes API directly — no browser needed.
 
 Usage:
   python check_sessions.py          # normal run
-  python check_sessions.py --debug  # print raw API response for troubleshooting
+  python check_sessions.py --debug  # list every class name seen (checks the filter)
 """
 
 import argparse
@@ -22,24 +22,36 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-FLOW_ID         = "38ab6b431"
 CLUB_ID         = 1
-DAYS_PER_PAGE   = 5
 WEEKS_TO_CHECK  = 8
 STATE_FILE      = Path("seen_sessions.json")
+PING_STATE_FILE = Path("ping_state.json")
+
+# After an @everyone alert, later alerts still post but without the ping
+# until this many hours have passed.
+PING_COOLDOWN_HOURS = 24
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
+
+# Display name for the bot's messages (overrides the webhook's own name).
+DISCORD_USERNAME = os.environ.get("DISCORD_USERNAME", "Tim's Icehouse Bot")
+
+# Only classes whose name contains this text (case-insensitive) are tracked.
+CLASS_FILTER = os.environ.get("CLASS_FILTER", "stick")
 
 # Max sessions to list individually in a Discord embed before summarising.
 # Keeps the description under Discord's 4096-char limit.
 DISCORD_MAX_LIST = 25
 
-BOOKING_URL  = f"https://icehouse.perfectgym.com.au/ClientPortal2/ecommerce/{FLOW_ID}"
-CALENDAR_API = "https://icehouse.perfectgym.com.au/ClientPortal2/api/ECommerce/FacilityCalendar/GetCalendar"
+PORTAL      = "https://icehouse.perfectgym.com.au/ClientPortal2"
+BOOKING_URL = f"{PORTAL}/#/Classes/{CLUB_ID}/List"
+CLASSES_API = f"{PORTAL}/Classes/ClassCalendar/WeeklyClasses"
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Accept":     "application/json, text/plain, */*",
-    "Referer":    BOOKING_URL,
+    "User-Agent":       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept":           "application/json, text/plain, */*",
+    "Content-Type":     "application/json",
+    "Referer":          f"{PORTAL}/",
+    "X-Requested-With": "XMLHttpRequest",
 }
 
 
@@ -53,193 +65,117 @@ def log(msg: str) -> None:
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
-def fetch_calendar(for_date: date) -> dict | list:
-    params = urllib.parse.urlencode({
-        "flowId":      FLOW_ID,
-        "lang":        "en",
-        "clubId":      str(CLUB_ID),
+def fetch_week(for_date: date) -> dict:
+    body = json.dumps({
+        "clubId":      CLUB_ID,
         "date":        for_date.isoformat(),
-        "daysPerPage": str(DAYS_PER_PAGE),
-    })
-    url = f"{CALENDAR_API}?{params}"
-    req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=15) as r:
+        "categoryId":  None,
+        "timeTableId": None,
+        "trainerId":   None,
+        "zoneId":      None,
+    }).encode()
+    req = urllib.request.Request(CLASSES_API, data=body, headers=HEADERS, method="POST")
+    with urllib.request.urlopen(req, timeout=20) as r:
         return json.loads(r.read())
 
 
-def scrape_all_sessions(debug: bool = False) -> dict:
+def scrape_all_sessions(debug: bool = False) -> tuple[dict, int, list]:
+    """Returns (matching bookable sessions, failed request count, all matching classes)."""
     sessions: dict = {}
+    matching: dict = {}
+    all_names: dict = {}
+    errors = 0
     today = date.today()
-    total_days = WEEKS_TO_CHECK * 7
 
-    log(f"Scanning {WEEKS_TO_CHECK} weeks ({total_days} days) from {today}…")
+    log(f"Scanning {WEEKS_TO_CHECK} weeks from {today} for classes matching '{CLASS_FILTER}'…")
 
-    for offset in range(0, total_days, DAYS_PER_PAGE):
-        check_date = today + timedelta(days=offset)
+    for week in range(WEEKS_TO_CHECK):
+        check_date = today + timedelta(weeks=week)
         try:
-            data = fetch_calendar(check_date)
-
-            if debug and offset == 0:
-                log("=== RAW API RESPONSE (first page) ===")
-                print(json.dumps(data, indent=2))
-                log("=== END RAW RESPONSE ===")
-
-            found = parse_calendar(data)
-            log(f"  {check_date}: {len(found)} session(s)")
+            data = fetch_week(check_date)
+            classes = list(iter_classes(data))
+            for c in classes:
+                all_names[c.get("Name")] = all_names.get(c.get("Name"), 0) + 1
+            found = {sid: s for sid, s in map(class_to_session, classes) if sid}
+            for c in classes:
+                if CLASS_FILTER.lower() in str(c.get("Name") or "").lower():
+                    matching[c["Id"]] = c
+            log(f"  week of {check_date}: {len(classes)} class(es), {len(found)} matching & bookable")
             sessions.update(found)
-
         except Exception as exc:
-            log(f"  {check_date}: ERROR – {exc}")
+            errors += 1
+            log(f"  week of {check_date}: ERROR – {exc}")
 
-    return sessions
+    if debug:
+        log("=== CLASS NAMES SEEN (name: count) ===")
+        for name, n in sorted(all_names.items(), key=lambda x: -x[1]):
+            log(f"    {name}: {n}")
+
+    return sessions, errors, sorted(matching.values(), key=lambda c: str(c.get("StartTime")))
 
 
 # ---------------------------------------------------------------------------
 # Parser
 # ---------------------------------------------------------------------------
-def _first(*values):
-    """Return the first non-None value from args."""
-    return next((v for v in values if v is not None), None)
+def iter_classes(node):
+    """
+    WeeklyClasses nests classes as
+      CalendarData[] -> ClassesPerHour[] -> ClassesPerDay[][] -> {class}
+    (DailyClasses uses CalendarData[] -> Classes[]). Walk the tree and yield
+    every dict that looks like a class, so either shape works.
+    """
+    if isinstance(node, dict):
+        if "Id" in node and "StartTime" in node and "Name" in node:
+            yield node
+            return
+        for v in node.values():
+            yield from iter_classes(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from iter_classes(v)
 
 
-def _extract_datetime(raw) -> str | None:
-    """
-    PerfectGym FacilityCalendar wraps datetimes in structured objects:
-      {"name": "9:00 AM", "value": "2026-06-16T09:00:00", "format": "ShortTime"}
-    Extract the .value if it's a dict, otherwise stringify directly.
-    """
-    if raw is None:
+def _parse_duration(iso: str) -> timedelta | None:
+    """Parse simple ISO-8601 durations like PT1H, PT1H30M, PT45M."""
+    if not isinstance(iso, str) or not iso.startswith("PT"):
         return None
-    if isinstance(raw, dict):
-        v = raw.get("value")
-        return str(v) if v else None
-    return str(raw)
+    hours = minutes = 0
+    num = ""
+    for ch in iso[2:]:
+        if ch.isdigit():
+            num += ch
+        elif ch == "H":
+            hours, num = int(num or 0), ""
+        elif ch == "M":
+            minutes, num = int(num or 0), ""
+        else:
+            num = ""
+    return timedelta(hours=hours, minutes=minutes)
 
 
-def parse_calendar(data) -> dict:
-    sessions: dict = {}
+def class_to_session(c: dict):
+    name = str(c.get("Name") or "")
+    if CLASS_FILTER and CLASS_FILTER.lower() not in name.lower():
+        return None, None
+    if c.get("Status") != "Bookable":
+        return None, None
 
-    if isinstance(data, list):
-        day_items = data
-    elif isinstance(data, dict):
-        day_items = _first(
-            data.get("days"),
-            data.get("calendarDays"),
-            data.get("dates"),
-            data.get("items"),
-            data.get("slots"),
-        ) or []
-        if not day_items and any(k in data for k in ("timeSlots", "slots", "hours")):
-            day_items = [data]
-    else:
-        return sessions
+    start = str(c.get("StartTime") or "")
+    end = ""
+    dur = _parse_duration(c.get("Duration"))
+    if dur and start:
+        try:
+            end = (datetime.fromisoformat(start) + dur).isoformat()
+        except ValueError:
+            pass
 
-    for item in day_items:
-        if not isinstance(item, dict):
-            continue
-
-        # ── Pattern A: day container with nested time slots ─────────────────
-        day_date = _extract_datetime(_first(
-            item.get("date"),
-            item.get("day"),
-            item.get("calendarDate"),
-            item.get("startDate"),
-        ))
-        sub_slots = _first(
-            item.get("timeSlots"),
-            item.get("slots"),
-            item.get("hours"),
-            item.get("sessions"),
-            item.get("bookings"),
-        )
-
-        if day_date and isinstance(sub_slots, list):
-            for slot in sub_slots:
-                if isinstance(slot, dict):
-                    result = _slot_to_session(slot, day_date[:10])
-                    if result:
-                        sid, s = result
-                        sessions[sid] = s
-            continue
-
-        # ── Pattern B: item IS a flat session ──────────────────────────────
-        result = _slot_to_session(item, "")
-        if result:
-            sid, s = result
-            sessions[sid] = s
-
-    return sessions
-
-
-def _slot_to_session(item: dict, day_date: str):
-    """
-    Extract a bookable session from a dict. Returns (sid, session) or None.
-
-    PerfectGym FacilityCalendar represents times as structured objects:
-      {"name": "9:00 AM", "value": "2026-06-16T09:00:00", "format": "ShortTime"}
-    _extract_datetime() handles both this form and plain strings.
-    """
-    start = _extract_datetime(_first(
-        item.get("startDate"),
-        item.get("startTime"),
-        item.get("start"),
-        item.get("time"),
-        item.get("from"),
-        item.get("dateFrom"),
-    ))
-    if not start:
-        return None
-
-    # Build a full ISO-style key
-    if "T" in start and len(start) >= 16:
-        full_start = start                   # already a full datetime
-    elif day_date:
-        full_start = f"{day_date}T{start}"  # combine date + time-only string
-    else:
-        full_start = start
-
-    # Require something datetime-shaped
-    if len(full_start) < 10:
-        return None
-
-    # Availability — PerfectGym may use isAvailable (bool) or a count field
-    avail = _first(
-        item.get("isAvailable"),
-        item.get("availableSlots"),
-        item.get("remainingSlots"),
-        item.get("freeSlots"),
-        item.get("spotsAvailable"),
-        item.get("slotsLeft"),
-        item.get("availableCount"),
-        item.get("available"),
-    )
-
-    # Session ID
-    sid = str(_first(
-        item.get("id"),
-        item.get("slotId"),
-        item.get("sessionId"),
-        item.get("facilityBookingId"),
-        full_start,
-    ))
-
-    # Session name — ignore display-only time strings like "9:00 AM"
-    raw_name = _first(item.get("name"), item.get("facilityName"))
-    if isinstance(raw_name, str) and ("AM" in raw_name or "PM" in raw_name):
-        raw_name = None   # just a time label, not a session name
-
-    end_raw = _extract_datetime(_first(
-        item.get("endDate"),
-        item.get("endTime"),
-        item.get("end"),
-        item.get("to"),
-    ))
-
-    return sid, {
-        "start":     full_start,
-        "end":       end_raw or "",
-        "available": avail,
-        "name":      raw_name or "Stick & Puck",
+    bi = c.get("BookingIndicator") or {}
+    return str(c["Id"]), {
+        "start":     start,
+        "end":       end,
+        "name":      name,
+        "available": bi.get("Available"),
+        "limit":     bi.get("Limit"),
     }
 
 
@@ -262,6 +198,34 @@ def save_state(state: dict) -> None:
     log(f"State saved – {len(pruned)} upcoming sessions tracked")
 
 
+def load_last_ping() -> datetime | None:
+    try:
+        raw = json.loads(PING_STATE_FILE.read_text()).get("last_everyone_ping")
+        return datetime.fromisoformat(raw) if raw else None
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        log(f"Warning: could not read ping state – {exc}")
+        return None
+
+
+def save_last_ping(when: datetime) -> None:
+    PING_STATE_FILE.write_text(json.dumps({"last_everyone_ping": when.isoformat()}, indent=2) + "\n")
+
+
+def should_ping(now: datetime) -> bool:
+    last = load_last_ping()
+    if last is None:
+        return True
+    elapsed = now - last
+    if elapsed >= timedelta(hours=PING_COOLDOWN_HOURS):
+        return True
+    remaining = timedelta(hours=PING_COOLDOWN_HOURS) - elapsed
+    log(f"@everyone on cooldown – last ping {last:%Y-%m-%d %H:%M} UTC, "
+        f"{remaining.total_seconds() / 3600:.1f}h remaining")
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Discord
 # ---------------------------------------------------------------------------
@@ -269,6 +233,9 @@ def send_discord_notification(new_sessions: dict) -> None:
     if not DISCORD_WEBHOOK_URL:
         log("DISCORD_WEBHOOK_URL not set – skipping Discord notification")
         return
+
+    now = datetime.now(timezone.utc)
+    ping = should_ping(now)
 
     total = len(new_sessions)
     sorted_sessions = sorted(new_sessions.items(), key=lambda x: x[1]["start"])
@@ -281,14 +248,14 @@ def send_discord_notification(new_sessions: dict) -> None:
         except Exception:
             label = s["start"]
 
-        avail = s.get("available")
-        if isinstance(avail, int):
-            suffix = f"  ({avail} spots)"
-        elif avail is True:
-            suffix = "  (available)"
+        avail, limit = s.get("available"), s.get("limit")
+        if isinstance(avail, int) and isinstance(limit, int):
+            suffix = f"  ({avail}/{limit} spots left)"
+        elif isinstance(avail, int):
+            suffix = f"  ({avail} spots left)"
         else:
             suffix = ""
-        lines.append(f"🏒 **{label}**{suffix}")
+        lines.append(f"🏒 **{label}** – {s['name']}{suffix}")
 
     if total > DISCORD_MAX_LIST:
         lines.append(f"…and **{total - DISCORD_MAX_LIST}** more. Check the booking page!")
@@ -308,11 +275,25 @@ def send_discord_notification(new_sessions: dict) -> None:
         "timestamp":   datetime.now(timezone.utc).isoformat(),
     }
 
-    payload = json.dumps({"embeds": [embed]}).encode()
+    _post_embed(embed, ping_everyone=ping)
+    if ping:
+        save_last_ping(now)   # only after Discord accepted the message
+        log(f"@everyone sent – next ping allowed after {now + timedelta(hours=PING_COOLDOWN_HOURS):%Y-%m-%d %H:%M} UTC")
+
+
+def _post_embed(embed: dict, ping_everyone: bool = False) -> None:
+    message = {"username": DISCORD_USERNAME, "embeds": [embed]}
+    if ping_everyone:
+        # Mentions only fire from message content, not from embeds.
+        message["content"] = "@everyone New Stick & Puck session(s) just opened! 🏒"
+        message["allowed_mentions"] = {"parse": ["everyone"]}
+    else:
+        message["allowed_mentions"] = {"parse": []}
+    payload = json.dumps(message).encode()
     req = urllib.request.Request(
         DISCORD_WEBHOOK_URL,
         data=payload,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "User-Agent": HEADERS["User-Agent"]},
         method="POST",
     )
     try:
@@ -324,23 +305,84 @@ def send_discord_notification(new_sessions: dict) -> None:
         raise
 
 
+def send_discord_summary(classes: list, heartbeat: bool = False) -> None:
+    """Post every upcoming matching class, whatever its status. Never pings."""
+    if not DISCORD_WEBHOOK_URL:
+        log("DISCORD_WEBHOOK_URL not set – skipping Discord summary")
+        return
+
+    lines = []
+    for c in classes[:DISCORD_MAX_LIST]:
+        try:
+            label = datetime.fromisoformat(str(c["StartTime"])).strftime("%a %-d %b at %-I:%M %p")
+        except Exception:
+            label = str(c.get("StartTime"))
+        bi = c.get("BookingIndicator") or {}
+        status = c.get("Status") or "Unknown"
+        if status == "Bookable" and isinstance(bi.get("Available"), int):
+            detail = f"✅ {bi['Available']}/{bi.get('Limit')} spots left"
+        elif isinstance(bi.get("Available"), int):
+            detail = f"⛔ {status} ({bi['Available']}/{bi.get('Limit')} spots)"
+        else:
+            detail = f"⛔ {status}"
+        lines.append(f"🏒 **{label}** – {detail}")
+
+    if not lines:
+        lines.append(f"No '{CLASS_FILTER}' classes on the timetable for the next {WEEKS_TO_CHECK} weeks.")
+    elif len(classes) > DISCORD_MAX_LIST:
+        lines.append(f"…and **{len(classes) - DISCORD_MAX_LIST}** more.")
+
+    description = "\n".join(lines) + f"\n\n[**Open timetable →**]({BOOKING_URL})"
+    if heartbeat:
+        title  = "✅  Daily check-in – bot is running, no new sessions"
+        footer = "O'Brien Icehouse  •  Daily status update (checks run hourly)"
+        color  = 0x57F287
+    else:
+        title  = f"📋  Stick & Puck schedule – next {WEEKS_TO_CHECK} weeks"
+        footer = "O'Brien Icehouse  •  Summary requested manually"
+        color  = 0x00A8FF
+    _post_embed({
+        "title":       title,
+        "description": description[:4000],
+        "color":       color,
+        "footer":      {"text": footer},
+        "timestamp":   datetime.now(timezone.utc).isoformat(),
+    })
+
+
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 def main() -> int:
     parser = argparse.ArgumentParser(description="Icehouse Stick & Puck notifier")
     parser.add_argument("--debug", action="store_true",
-                        help="Print raw API response to diagnose parse failures")
+                        help="List every class name seen, to check the filter")
+    parser.add_argument("--summary", action="store_true",
+                        help="Post the full current schedule to Discord, then exit")
+    parser.add_argument("--heartbeat", action="store_true",
+                        help="Normal run, plus a no-ping status post if nothing new was found")
     args = parser.parse_args()
 
     log("=== O'Brien Icehouse – Stick & Puck Checker (v3) ===")
 
-    current = scrape_all_sessions(debug=args.debug)
+    current, errors, matching = scrape_all_sessions(debug=args.debug)
+
+    if args.summary:
+        if errors == WEEKS_TO_CHECK:
+            log("❌ Every request failed – not posting a summary.")
+            return 1
+        log(f"Posting summary of {len(matching)} matching class(es) to Discord")
+        send_discord_summary(matching)
+        return 0
+
+    if errors == WEEKS_TO_CHECK:
+        log("❌ Every request failed – the API may be down or have moved.")
+        return 1
 
     if not current:
-        log("⚠️  No sessions found across any dates.")
-        log("   Run with --debug to see the raw API response.")
-        return 0
+        log("No matching bookable sessions found right now.")
+        if args.debug:
+            return 0
 
     seen         = load_state()
     new_sessions = {sid: current[sid] for sid in set(current) - set(seen)}
@@ -348,15 +390,18 @@ def main() -> int:
     if new_sessions:
         log(f"🎉 {len(new_sessions)} new session(s) found!")
         for sid, s in sorted(new_sessions.items(), key=lambda x: x[1]["start"])[:10]:
-            log(f"   {s['start']}  available={s.get('available')}")
+            log(f"   {s['start']}  {s['name']}  spots={s.get('available')}/{s.get('limit')}")
         if len(new_sessions) > 10:
             log(f"   … and {len(new_sessions) - 10} more")
         send_discord_notification(new_sessions)
     else:
         log(f"No new sessions (tracking {len(current)} upcoming sessions)")
+        if args.heartbeat:
+            log("Posting daily status update to Discord")
+            send_discord_summary(matching, heartbeat=True)
 
     save_state({**seen, **current})
-    return len(new_sessions)
+    return 0
 
 
 if __name__ == "__main__":
