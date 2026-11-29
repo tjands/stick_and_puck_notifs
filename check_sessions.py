@@ -25,6 +25,11 @@ from pathlib import Path
 CLUB_ID         = 1
 WEEKS_TO_CHECK  = 8
 STATE_FILE      = Path("seen_sessions.json")
+PING_STATE_FILE = Path("ping_state.json")
+
+# After an @everyone alert, later alerts still post but without the ping
+# until this many hours have passed.
+PING_COOLDOWN_HOURS = 24
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
 
 # Display name for the bot's messages (overrides the webhook's own name).
@@ -193,6 +198,34 @@ def save_state(state: dict) -> None:
     log(f"State saved – {len(pruned)} upcoming sessions tracked")
 
 
+def load_last_ping() -> datetime | None:
+    try:
+        raw = json.loads(PING_STATE_FILE.read_text()).get("last_everyone_ping")
+        return datetime.fromisoformat(raw) if raw else None
+    except FileNotFoundError:
+        return None
+    except Exception as exc:
+        log(f"Warning: could not read ping state – {exc}")
+        return None
+
+
+def save_last_ping(when: datetime) -> None:
+    PING_STATE_FILE.write_text(json.dumps({"last_everyone_ping": when.isoformat()}, indent=2) + "\n")
+
+
+def should_ping(now: datetime) -> bool:
+    last = load_last_ping()
+    if last is None:
+        return True
+    elapsed = now - last
+    if elapsed >= timedelta(hours=PING_COOLDOWN_HOURS):
+        return True
+    remaining = timedelta(hours=PING_COOLDOWN_HOURS) - elapsed
+    log(f"@everyone on cooldown – last ping {last:%Y-%m-%d %H:%M} UTC, "
+        f"{remaining.total_seconds() / 3600:.1f}h remaining")
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Discord
 # ---------------------------------------------------------------------------
@@ -200,6 +233,9 @@ def send_discord_notification(new_sessions: dict) -> None:
     if not DISCORD_WEBHOOK_URL:
         log("DISCORD_WEBHOOK_URL not set – skipping Discord notification")
         return
+
+    now = datetime.now(timezone.utc)
+    ping = should_ping(now)
 
     total = len(new_sessions)
     sorted_sessions = sorted(new_sessions.items(), key=lambda x: x[1]["start"])
@@ -239,7 +275,10 @@ def send_discord_notification(new_sessions: dict) -> None:
         "timestamp":   datetime.now(timezone.utc).isoformat(),
     }
 
-    _post_embed(embed, ping_everyone=True)
+    _post_embed(embed, ping_everyone=ping)
+    if ping:
+        save_last_ping(now)   # only after Discord accepted the message
+        log(f"@everyone sent – next ping allowed after {now + timedelta(hours=PING_COOLDOWN_HOURS):%Y-%m-%d %H:%M} UTC")
 
 
 def _post_embed(embed: dict, ping_everyone: bool = False) -> None:

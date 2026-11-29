@@ -24,6 +24,11 @@ on:
 permissions:
   contents: write           # needed to commit seen_sessions.json back
 
+# Never let two runs overlap, so state (incl. the ping cooldown) stays consistent.
+concurrency:
+  group: icehouse-checker
+  cancel-in-progress: false
+
 jobs:
   check:
     name: Check for new sessions
@@ -49,7 +54,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_sessions.json
+          git add seen_sessions.json ping_state.json 2>/dev/null || git add seen_sessions.json
           if git diff --staged --quiet; then
             echo "No state changes to commit"
           else
