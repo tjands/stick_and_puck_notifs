@@ -7,6 +7,14 @@
     "label": "Friday 4th December 8:45am-10am",
     "start": "2026-12-04T08:45:00"
   },
+  "icehq:d36695a4-7331-407f-8578-c2454298af84": {
+    "label": "Friday 18th December 8:45am-9:45am",
+    "start": "2026-12-18T08:45:00"
+  },
+  "icehq:e326e3df-9035-4d8c-a61f-39ef9526bc1b": {
+    "label": "Monday 14th December 4:45pm-5:45pm",
+    "start": "2026-12-14T16:45:00"
+  },
   "icehq:efed30fb-1463-4ed9-aa23-9bfb37774399": {
     "label": "Friday 11th December 8:45am-10am",
     "start": "2026-12-11T08:45:00"
