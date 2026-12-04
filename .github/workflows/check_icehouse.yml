@@ -1,39 +1,39 @@
 name: Stick & Puck Checker (Icehouse + IceHQ)
 
+# How it runs: each run is a "watcher" that checks both rinks every 5 minutes
+# for about 5.5 hours (watch.sh), then starts the next watcher itself. GitHub's
+# own cron is unreliable on the free tier, so it is only a backup here: it
+# restarts the chain if it ever breaks. Needs a PUBLIC repo (unlimited minutes).
+
 on:
   schedule:
-    # Every hour at :17 (UTC). Off the top of the hour, when GitHub's
-    # scheduler is busiest and most likely to delay or drop runs.
-    - cron: '17 * * * *'
-    # Once a day (21:41 UTC ≈ 8:41am AEDT / 7:41am AEST): same check, plus a
-    # no-ping "still running" post if nothing new was found. If you change
-    # this line, change the matching string in the run step below too.
-    - cron: '41 21 * * *'
+    - cron: '23 */3 * * *'  # backup restart every 3h; queues behind a live watcher
 
   workflow_dispatch:        # ← trigger manually from the Actions tab
     inputs:
       debug:
-        description: 'Log what each rink returned (no Discord, no state commit)'
+        description: 'One check: log what each rink returned (no Discord, no state commit)'
         type: boolean
         default: false
       summary:
-        description: 'Post each rink''s current Stick & Puck schedule to Discord (no state commit)'
+        description: 'One check: post each rink''s current schedule to Discord (no state commit)'
         type: boolean
         default: false
 
 permissions:
-  contents: write           # needed to commit seen_sessions.json back
+  contents: write           # commit seen_sessions.json / ping_state.json back
+  actions: write            # start the next watcher run
 
-# Never let two runs overlap, so state (incl. the ping cooldown) stays consistent.
+# Only one run at a time; extra triggers wait in line (at most one waiting).
 concurrency:
   group: icehouse-checker
   cancel-in-progress: false
 
 jobs:
   check:
-    name: Check for new sessions
+    name: Watch for new sessions
     runs-on: ubuntu-latest
-    timeout-minutes: 5      # pure HTTP calls — should finish in under a minute
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -44,20 +44,20 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run session checker
+      - name: One-off check (debug / summary)
+        if: ${{ inputs.debug || inputs.summary }}
         env:
           DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
-        run: python check_sessions.py ${{ inputs.debug && '--debug' || '' }} ${{ inputs.summary && '--summary' || '' }} ${{ github.event.schedule == '41 21 * * *' && '--heartbeat' || '' }}
+        run: python check_sessions.py ${{ inputs.debug && '--debug' || '--summary' }}
 
-      - name: Commit updated session state
+      - name: Watch (check every 5 minutes for ~5.5 hours)
         if: ${{ !inputs.debug && !inputs.summary }}
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_sessions.json ping_state.json 2>/dev/null || git add seen_sessions.json
-          if git diff --staged --quiet; then
-            echo "No state changes to commit"
-          else
-            git commit -m "chore: update session state [skip ci]"
-            git push
-          fi
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: bash watch.sh
+
+      - name: Start the next watcher
+        if: ${{ success() && !inputs.debug && !inputs.summary }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run check_icehouse.yml --repo "${{ github.repository }}" --ref main

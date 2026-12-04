@@ -14,6 +14,7 @@ Usage:
   python check_sessions.py --debug      # list what each rink returned (checks filters)
   python check_sessions.py --summary    # post the current schedule to Discord, then exit
   python check_sessions.py --heartbeat  # normal run + no-ping status post if nothing new
+  python check_sessions.py --auto-heartbeat  # as --heartbeat, but only once a day after 8:30am Melbourne
 """
 
 import argparse
@@ -23,8 +24,9 @@ import re
 import sys
 import urllib.request
 import urllib.error
-from datetime import datetime, date, timedelta, timezone
+from datetime import datetime, date, time, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -37,6 +39,11 @@ PING_STATE_FILE = Path("ping_state.json")
 PING_COOLDOWN_HOURS = 24
 
 DISCORD_WEBHOOK_URL = os.environ.get("DISCORD_WEBHOOK_URL", "")
+
+# --auto-heartbeat posts the daily check-in on the first run after this
+# Melbourne time each day (the last one posted is kept in ping_state.json).
+LOCAL_TZ       = ZoneInfo("Australia/Melbourne")
+HEARTBEAT_TIME = time(8, 30)
 
 
 # Max sessions to list individually in a Discord embed before summarising.
@@ -416,6 +423,9 @@ def main() -> int:
                         help="Post the full current schedule to Discord, then exit")
     parser.add_argument("--heartbeat", action="store_true",
                         help="Normal run, plus a no-ping status post if nothing new was found")
+    parser.add_argument("--auto-heartbeat", action="store_true",
+                        help="Like --heartbeat, but only on the first run after "
+                             "HEARTBEAT_TIME (Melbourne) each day")
     args = parser.parse_args()
 
     log("=== Stick & Puck Checker (v4) ===")
@@ -475,11 +485,19 @@ def main() -> int:
 
     # Daily check-in: one post per rink, skipped for a rink that just alerted
     # (the alert already shows it's running).
-    if args.heartbeat and DISCORD_WEBHOOK_URL:
+    local_now = now.astimezone(LOCAL_TZ)
+    heartbeat_due = args.heartbeat or (
+        args.auto_heartbeat
+        and local_now.time() >= HEARTBEAT_TIME
+        and ping_state.get("last_heartbeat_date") != local_now.date().isoformat()
+    )
+    if heartbeat_due and DISCORD_WEBHOOK_URL:
         for rink in RINKS:
             if rink["key"] not in alerted:
                 log(f"[{rink['key']}] posting daily status update")
                 send_schedule(rink, results[rink["key"]], heartbeat=True)
+        ping_state["last_heartbeat_date"] = local_now.date().isoformat()
+        PING_STATE_FILE.write_text(json.dumps(ping_state, indent=2, sort_keys=True) + "\n")
 
     save_state(seen)
 
