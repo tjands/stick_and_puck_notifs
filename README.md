@@ -10,11 +10,12 @@ Runs on **GitHub Actions free tier** — no server needed.
 
 ## How it works
 
-1. A GitHub Actions workflow runs **every hour** (at :17 past, though GitHub often starts scheduled runs late), plus a daily check-in post (~8:40am Melbourne) so you know it's still alive
+1. A GitHub Actions run acts as a **watcher**: `watch.sh` checks both rinks **every 5 minutes** for ~5.5 hours, then the run starts the next watcher itself, so checks continue around the clock. GitHub's own cron is unreliable on the free tier, so it's only a backup (every 3 hours) that restarts the chain if it breaks. This needs a **public** repo, where Actions minutes are unlimited
 2. **Icehouse:** calls PerfectGym's `Classes/ClassCalendar/WeeklyClasses` for each of the next 8 weeks and keeps bookable classes whose name contains `CLASS_FILTER` (default `stick`)
 3. **IceHQ:** reads the Squarespace product as JSON (`?format=json`); each "Date and Time" option is a session, bookable while `qtyInStock > 0`
 4. Any class ID not already in `seen_sessions.json` → a separate Discord post for that rink (*Tim's Icehouse Bot* / *Tim's IceHQ Bot*). The first alert for a rink pings **@everyone**; further alerts for that rink within 24 hours still post, without the ping (tracked per rink in `ping_state.json`)
-5. The state file is committed back to the repo so the next run knows what's already been seen
+5. State is committed back to the repo after each check, so later checks know what's already been seen
+6. Once a day (first check after 8:30am Melbourne) each rink posts a no-ping check-in so you know the bot is alive
 
 ---
 
@@ -22,7 +23,7 @@ Runs on **GitHub Actions free tier** — no server needed.
 
 ### 1 · Create a new GitHub repository
 
-Make it **private** (recommended) or public.
+Make it **public**: the watcher runs around the clock, which only fits in the free tier because public repos get unlimited Actions minutes. (The Discord webhook stays private as a repository secret.)
 Upload all files from this folder, preserving the `.github/workflows/` path.
 
 ### 2 · Create a Discord Webhook
@@ -44,7 +45,7 @@ Go to the **Actions** tab in your repo — if you see a banner asking you to ena
 
 ### 5 · Run it manually to test
 
-**Actions → Icehouse – Stick & Puck Checker → Run workflow → Run workflow**
+**Actions → Stick & Puck Checker → Run workflow → Run workflow** (this starts the first watcher)
 
 Check the logs — if sessions are found you'll see them listed. You should also get a Discord message!
 
@@ -60,15 +61,20 @@ so you can check `CLASS_FILTER` still matches what Icehouse calls the session.
 
 Locally: `python check_sessions.py --debug` (stdlib only, nothing to install).
 
-### Adjusting the schedule
+### Adjusting how often it checks
 
-Edit the `cron:` line in `.github/workflows/check_icehouse.yml`.
-Times are in **UTC**. The default `'17 * * * *'` runs hourly at 17 minutes past.
+`INTERVAL_SECONDS` (default 300) and `WATCH_MINUTES` (default 330) at the top of `watch.sh`.
+Code changes merged to `main` are picked up by the running watcher at its next state push,
+or by the next watcher at the latest (~5.5 hours).
 
-### GitHub Actions free tier
+### Stopping it
 
-The free tier gives **2 000 minutes/month** on private repos (unlimited on public).
-Each run takes well under a minute (billed as 1 min), so hourly is about **720 min/month**, well within limits.
+**Actions → Stick & Puck Checker → ⋯ → Disable workflow.** Cancel the in-progress run too if you want it to stop immediately.
+
+### Is it still running?
+
+The **Actions** tab should always show one run in progress. If the chain ever breaks, the backup cron
+restarts it within about 3 hours, or you can start one with **Run workflow**.
 
 ---
 
@@ -78,6 +84,7 @@ Each run takes well under a minute (billed as 1 min), so hourly is about **720 m
 |---|---|
 | `check_sessions.py` | Main scraper + notifier |
 | `seen_sessions.json` | Persisted session state (auto-updated by the workflow) |
-| `ping_state.json` | When @everyone was last used, for the 24-hour cooldown (auto-created) |
-| `.github/workflows/check_icehouse.yml` | Scheduled GitHub Actions workflow |
+| `ping_state.json` | When @everyone was last used per rink (24-hour cooldown) and the last daily check-in date |
+| `watch.sh` | Watcher loop: check every 5 minutes, commit state |
+| `.github/workflows/check_icehouse.yml` | Runs the watcher and chains the next one |
 | `requirements.txt` | Python dependencies |
