@@ -1,6 +1,6 @@
 name: Stick & Puck Checker (Icehouse + IceHQ)
 
-# How it runs: each run is a "watcher" that checks both rinks every 5 minutes
+# How it runs: each run is a "watcher" that checks both rinks every hour
 # for about 5.5 hours (watch.sh), then starts the next watcher itself. GitHub's
 # own cron is unreliable on the free tier, so it is only a backup here: it
 # restarts the chain if it ever breaks. Needs a PUBLIC repo (unlimited minutes).
@@ -50,7 +50,7 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ inputs.debug && '' || secrets.DISCORD_WEBHOOK_URL }}
         run: python check_sessions.py ${{ inputs.debug && '--debug' || '--summary' }}
 
-      - name: Watch (check every 5 minutes for ~5.5 hours)
+      - name: Watch (check every hour for ~5.5 hours)
         if: ${{ !inputs.debug && !inputs.summary }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}

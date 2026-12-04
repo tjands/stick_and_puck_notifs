@@ -5,7 +5,7 @@
 set -u
 
 WATCH_MINUTES="${WATCH_MINUTES:-330}"     # GitHub kills jobs at 6h; leave headroom
-INTERVAL_SECONDS="${INTERVAL_SECONDS:-300}"
+INTERVAL_SECONDS="${INTERVAL_SECONDS:-3600}"   # 1 hour
 
 git config user.name  "github-actions[bot]"
 git config user.email "github-actions[bot]@users.noreply.github.com"
