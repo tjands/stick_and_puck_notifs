@@ -142,6 +142,8 @@ def fetch_icehouse(debug: bool = False) -> list[dict]:
             if ICEHOUSE_CLASS_FILTER.lower() not in name.lower():
                 continue
             hits += 1
+            if debug:
+                log(f"  [icehouse] MATCH {json.dumps(c)}")
             start = str(c.get("StartTime") or "")
             end = ""
             dur = _parse_duration(c.get("Duration"))
