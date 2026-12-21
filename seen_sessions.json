@@ -11,9 +11,21 @@
     "label": "Thu 24 Dec at 9:15 AM",
     "start": "2026-12-24T09:15:00"
   },
+  "icehq:058f9d43-b76e-45f1-a681-a57ecc7c87c7": {
+    "label": "Tuesday 5th January 5pm-6pm",
+    "start": "2027-01-05T17:00:00"
+  },
   "icehq:060e7af7-4d1a-4837-b31c-6681ac5d1514": {
     "label": "Wednesday 30th December 9:45am-10:45am",
     "start": "2026-12-30T09:45:00"
+  },
+  "icehq:0dbee172-fbec-4013-b2a4-b252af147618": {
+    "label": "Wednesday 6th January 9:30am-10:30am",
+    "start": "2027-01-06T09:30:00"
+  },
+  "icehq:803cdba5-b2bd-4e5f-a3e0-098a6eeda55d": {
+    "label": "Friday 8th January 5pm-6pm",
+    "start": "2027-01-08T17:00:00"
   },
   "icehq:b2b9b061-1b25-4923-b22b-125bf60738da": {
     "label": "Monday 28th December 9:45am-10:45am",
