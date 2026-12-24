@@ -3,6 +3,38 @@
     "label": "Thu 24 Dec at 9:15 AM",
     "start": "2026-12-24T09:15:00"
   },
+  "icehouse:14869": {
+    "label": "Tue 29 Dec at 6:00 AM",
+    "start": "2026-12-29T06:00:00"
+  },
+  "icehouse:14870": {
+    "label": "Wed 30 Dec at 6:00 AM",
+    "start": "2026-12-30T06:00:00"
+  },
+  "icehouse:14871": {
+    "label": "Thu 31 Dec at 6:00 AM",
+    "start": "2026-12-31T06:00:00"
+  },
+  "icehouse:14872": {
+    "label": "Tue 29 Dec at 8:00 PM",
+    "start": "2026-12-29T20:00:00"
+  },
+  "icehouse:14873": {
+    "label": "Wed 30 Dec at 8:00 PM",
+    "start": "2026-12-30T20:00:00"
+  },
+  "icehouse:14874": {
+    "label": "Fri 1 Jan at 8:15 PM",
+    "start": "2027-01-01T20:15:00"
+  },
+  "icehouse:14875": {
+    "label": "Sat 2 Jan at 8:15 PM",
+    "start": "2027-01-02T20:15:00"
+  },
+  "icehouse:14876": {
+    "label": "Sun 3 Jan at 8:30 AM",
+    "start": "2027-01-03T08:30:00"
+  },
   "icehq:058f9d43-b76e-45f1-a681-a57ecc7c87c7": {
     "label": "Tuesday 5th January 5pm-6pm",
     "start": "2027-01-05T17:00:00"
