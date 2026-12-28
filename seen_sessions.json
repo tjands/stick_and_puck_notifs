@@ -43,6 +43,14 @@
     "label": "Wednesday 6th January 9:30am-10:30am",
     "start": "2027-01-06T09:30:00"
   },
+  "icehq:3316f2ad-a4e1-44b4-8c98-c26499b36b54": {
+    "label": "Monday 11th January 5pm-6pm",
+    "start": "2027-01-11T17:00:00"
+  },
+  "icehq:4e51bc40-94f2-4bc2-8190-5defca9aa92c": {
+    "label": "Wednesday 13th January 5pm-6pm",
+    "start": "2027-01-13T17:00:00"
+  },
   "icehq:803cdba5-b2bd-4e5f-a3e0-098a6eeda55d": {
     "label": "Friday 8th January 5pm-6pm",
     "start": "2027-01-08T17:00:00"
