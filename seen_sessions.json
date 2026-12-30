@@ -1,8 +1,4 @@
 {
-  "icehouse:14869": {
-    "label": "Tue 29 Dec at 6:00 AM",
-    "start": "2026-12-29T06:00:00"
-  },
   "icehouse:14870": {
     "label": "Wed 30 Dec at 6:00 AM",
     "start": "2026-12-30T06:00:00"
@@ -10,10 +6,6 @@
   "icehouse:14871": {
     "label": "Thu 31 Dec at 6:00 AM",
     "start": "2026-12-31T06:00:00"
-  },
-  "icehouse:14872": {
-    "label": "Tue 29 Dec at 8:00 PM",
-    "start": "2026-12-29T20:00:00"
   },
   "icehouse:14873": {
     "label": "Wed 30 Dec at 8:00 PM",
